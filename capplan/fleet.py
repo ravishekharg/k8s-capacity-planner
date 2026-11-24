@@ -60,6 +60,9 @@ def right_size(plan: Plan, types: list[NodeType], overhead: Resources = Resource
     for node in plan.nodes:
         load = node.used                      # includes the DaemonSet overhead
         count = len(node.pods) + overhead_pods
+        # Scanning cheapest-first, the first type that holds this node's load and pod count is the cheapest
+        # possible; the price condition guarantees we never swap to something MORE expensive, so the mixed plan
+        # can only be cheaper than (or equal to) the single-type plan. The last, half-empty node usually shrinks.
         new_type = next((t for t in by_price
                          if load.fits_in(t.allocatable) and count <= t.max_pods
                          and t.price_hour <= node.type.price_hour), node.type)
@@ -75,6 +78,8 @@ def recommend(pods: list[Pod], types: list[NodeType], strategy: str = "bfd", ove
     plans = single_type_plans(pods, types, strategy, overhead, overhead_pods)
     if not plans:
         raise ValueError("no instance type can hold the largest pod; widen --families")
+    # Right-size only the 5 cheapest single-type plans: a much more expensive starting plan is very unlikely to
+    # become the cheapest after right-sizing, and this keeps the run fast.
     mixed = [right_size(p, types, overhead, overhead_pods) for p in plans[:5]]
     best_mixed = min(mixed, key=lambda pl: pl.cost_month)
     return plans, best_mixed

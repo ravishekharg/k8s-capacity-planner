@@ -117,4 +117,4 @@ non-root, read-only root filesystem.
 Required anti-affinity across nodes is modelled. Not modelled: preferred (soft) anti-affinity, anti-affinity
 against other workloads, zone-level topology spread, node affinity, taints, PDBs, GPUs and spot pricing. The planner
 answers "how much capacity", not "where exactly each pod lands". Karpenter does live consolidation; this tool is
-for planning, budgeting and right-sizing reviews. Design and trade-offs: [`docs/architecture.md`](docs/architecture.md).
+for planning, budgeting and right-sizing reviews. Design and trade-offs: [`docs/architecture.md`](docs/architecture.md). Code walkthrough for explaining it: [`docs/code-walkthrough.md`](docs/code-walkthrough.md).

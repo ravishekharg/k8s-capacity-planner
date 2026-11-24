@@ -40,15 +40,19 @@ def lower_bound(pods: list[Pod], nt: NodeType, overhead: Resources = Resources()
         return 0
     room = nt.allocatable - overhead
     total = sum((p.req for p in pods), Resources())
+    # Four independent reasons you need at least N nodes; the answer is the strongest of them:
     return max(
-        math.ceil(total.cpu_m / room.cpu_m),
-        math.ceil(total.mem_mi / room.mem_mi),
-        math.ceil(len(pods) / (nt.max_pods - overhead_pods)),
-        max(Counter(p.spread for p in pods if p.spread).values(), default=0),
+        math.ceil(total.cpu_m / room.cpu_m),                        # total CPU doesn't fit in fewer nodes
+        math.ceil(total.mem_mi / room.mem_mi),                      # total memory doesn't fit in fewer nodes
+        math.ceil(len(pods) / (nt.max_pods - overhead_pods)),       # the per-node pod limit (ENI IPs on EKS)
+        max(Counter(p.spread for p in pods if p.spread).values(), default=0),   # k anti-affine replicas -> k nodes
     )
 
 
 def _sorted_decreasing(pods: list[Pod], cap: Resources) -> list[Pod]:
+    # Biggest first: large items placed early leave small ones to fill the gaps; placing small items first leaves
+    # awkward holes that the big ones can't use. "Big" = dominant share, the larger of the CPU and memory fractions,
+    # so a memory-heavy cache and a CPU-heavy worker are compared fairly.
     # stable tie-break on name keeps results deterministic
     return sorted(pods, key=lambda p: (-dominant_share(p, cap), p.namespace, p.name))
 
@@ -78,6 +82,8 @@ def best_fit_decreasing(pods: list[Pod], nt: NodeType, overhead: Resources = Res
     cap = nt.allocatable
 
     def slack_after(node: Node, pod: Pod) -> float:
+        # leftover capacity after placing the pod, CPU and memory each as a fraction of a node so they're
+        # comparable; the node with the least leftover is the "tightest" fit
         left = node.free - pod.req
         return left.cpu_m / cap.cpu_m + left.mem_mi / cap.mem_mi
 
@@ -98,6 +104,8 @@ class _FreeTree:
     """
 
     def __init__(self, size: int, cpu: int, mem: int, slots: int) -> None:
+        # Array-backed binary tree: node i has children 2i and 2i+1; leaves start at index n (a power of two).
+        # Every slot starts as an empty node, so the tree never needs resizing (at most one node per pod).
         self.n = 1
         while self.n < max(size, 1):
             self.n *= 2
@@ -108,6 +116,7 @@ class _FreeTree:
     def first_fit(self, cpu: int, mem: int, start: int = 0) -> int:
         """Leftmost slot >= start whose free capacity holds (cpu, mem) and one more pod."""
         def go(i: int, lo: int, hi: int) -> int:          # tree node i covers slots [lo, hi)
+            # Prune: if even the BEST node in this subtree lacks CPU, memory or a pod slot, no node in it fits.
             if hi <= start or self.c[i] < cpu or self.m[i] < mem or self.s[i] < 1:
                 return -1
             if i >= self.n:
@@ -118,6 +127,7 @@ class _FreeTree:
         return go(1, 0, self.n)
 
     def set(self, slot: int, cpu: int, mem: int, slots: int) -> None:
+        # update the leaf, then walk up to the root recomputing each parent's maxima: O(log b)
         i = slot + self.n
         self.c[i], self.m[i], self.s[i] = cpu, mem, slots
         i //= 2

@@ -40,20 +40,24 @@ def exact_min_nodes(pods: list[Pod], nt: NodeType, overhead: Resources = Resourc
     keys: list[frozenset[str]] = []
     explored = 0
 
+    # The four parallel lists describe the open nodes of the CURRENT partial solution. dfs(i) places pod i and
+    # recurses; after returning it undoes the change (backtracking), so one set of lists serves the whole search.
     def dfs(i: int) -> None:
         nonlocal best, explored
         explored += 1
-        if explored > budget or best == lb:
+        if explored > budget or best == lb:          # out of budget, or already provably optimal
             return
-        if len(free_cpu) >= best:
+        if len(free_cpu) >= best:                    # bound: this branch can't beat the best found so far
             return
-        if i == len(items):
+        if i == len(items):                          # every pod placed with fewer nodes than before: new best
             best = len(free_cpu)
             return
         c, m, g = items[i]
         seen: set[tuple[int, int, int, frozenset[str]]] = set()
+        # Option A: put pod i into each existing node it fits in
         for b in range(len(free_cpu)):
             key = (free_cpu[b], free_mem[b], count[b], keys[b])
+            # symmetry: two nodes in an identical state lead to identical subtrees, so try only the first
             if key in seen or c > free_cpu[b] or m > free_mem[b] or count[b] >= max_pods or (g and g in keys[b]):
                 continue
             seen.add(key)
@@ -68,6 +72,8 @@ def exact_min_nodes(pods: list[Pod], nt: NodeType, overhead: Resources = Resourc
             free_mem[b] += m
             count[b] -= 1
             keys[b] = before
+        # Option B: open ONE new node for it (all empty nodes are identical, so one is enough), but only if the
+        # resulting count could still beat the best solution
         if len(free_cpu) + 1 < best:
             free_cpu.append(room.cpu_m - c)
             free_mem.append(room.mem_mi - m)
